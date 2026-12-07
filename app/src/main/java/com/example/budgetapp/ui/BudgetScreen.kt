@@ -137,7 +137,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             val res = snackbarHostState.showSnackbar(
-                message = "Deleted "${tx.title}"",
+                message = "Deleted '${tx.title}'",
                 actionLabel = "Undo",
                 duration = SnackbarDuration.Short
             )
@@ -1030,7 +1030,7 @@ private fun TransactionEditorSheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { input ->
-                    if (input.isEmpty() || input.matches(Regex("^\d*\.?\d{0,2}$"))) {
+                    if (input.isEmpty() || input.matches(Regex("""^\d*\.?\d{0,2}$"""))) {
                         amountText = input
                     }
                 },
@@ -1176,7 +1176,7 @@ private fun LimitEditorDialog(
                 OutlinedTextField(
                     value = limitText,
                     onValueChange = { input ->
-                        if (input.isEmpty() || input.matches(Regex("^\d*\.?\d{0,2}$"))) {
+                        if (input.isEmpty() || input.matches(Regex("""^\d*\.?\d{0,2}$"""))) {
                             limitText = input
                         }
                     },

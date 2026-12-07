@@ -263,7 +263,7 @@ class BudgetViewModel(
         sb.appendLine("Date,Type,Category,Title,Amount (${uiState.value.currency.code})")
         uiState.value.allTransactions.forEach { tx ->
             val dateStr = Instant.ofEpochMilli(tx.timestamp).atZone(zone).format(fmt)
-            val escapedTitle = ""${tx.title.replace(""", """")}""
+            val q = 34.toChar().toString(); val escapedTitle = q + tx.title.replace(q, q + q) + q
             val amountStr = String.format(java.util.Locale.US, "%.2f", tx.amountCents / 100.0)
             sb.appendLine("$dateStr,${tx.type.name},${tx.category},$escapedTitle,$amountStr")
         }
