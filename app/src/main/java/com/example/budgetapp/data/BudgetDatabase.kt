@@ -10,6 +10,7 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.Update
 import androidx.room3.Upsert
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.flow.Flow
@@ -43,11 +44,17 @@ interface BudgetDao {
     @Insert
     suspend fun insertTransaction(transaction: TransactionEntity)
 
+    @Update
+    suspend fun updateTransaction(transaction: TransactionEntity)
+
     @Delete
     suspend fun deleteTransaction(transaction: TransactionEntity)
 
     @Upsert
     suspend fun upsertLimit(limit: BudgetLimitEntity)
+
+    @Query("DELETE FROM budget_limits WHERE category = :category")
+    suspend fun deleteLimit(category: String)
 }
 
 @Database(
