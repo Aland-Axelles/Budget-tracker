@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.flow.first
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -44,8 +46,10 @@ data class MonthlyBarPoint(
     val isSelected: Boolean
 )
 
+private fun cycleMonth(date: LocalDate): YearMonth = YearMonth.from(if (date.dayOfMonth < 25) date.minusMonths(1) else date)
+
 data class BudgetUiState(
-    val selectedMonth: YearMonth = YearMonth.now(),
+    val selectedMonth: YearMonth = cycleMonth(LocalDate.now()),
     val monthBalanceCents: Long = 0L,
     val monthIncomeCents: Long = 0L,
     val monthExpenseCents: Long = 0L,
@@ -68,7 +72,7 @@ class BudgetViewModel(
     private val prefs: UserPrefs
 ) : ViewModel() {
 
-    private val selectedMonthFlow = MutableStateFlow(YearMonth.now())
+    private val selectedMonthFlow = MutableStateFlow(cycleMonth(LocalDate.now()))
     private val currencyFlow = MutableStateFlow(prefs.getCurrency())
     private val darkThemeFlow = MutableStateFlow(prefs.isDarkTheme())
 
@@ -78,14 +82,16 @@ class BudgetViewModel(
         selectedMonthFlow,
         currencyFlow,
         darkThemeFlow
-    ) { transactions, limits, selectedMonth, currency, darkTheme ->
+    ) { allEntries, allLimits, selectedMonth, currency, darkTheme ->
+        val transactions = allEntries.filter { it.currency == currency.code }
+        val limits = allLimits.filter { it.currency == currency.code }
         val zone = ZoneId.systemDefault()
 
         val allIncome = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
         val allExpense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
 
         val monthTx = transactions.filter { tx ->
-            YearMonth.from(Instant.ofEpochMilli(tx.timestamp).atZone(zone)) == selectedMonth
+            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate()) == selectedMonth
         }
 
         val monthIncome = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
@@ -130,9 +136,9 @@ class BudgetViewModel(
         val dailySafe = if (totalLimit > 0) {
             val today = LocalDate.now(zone)
             val daysLeft = when {
-                selectedMonth == YearMonth.from(today) ->
-                    (selectedMonth.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
-                selectedMonth.isAfter(YearMonth.from(today)) -> selectedMonth.lengthOfMonth()
+                selectedMonth == cycleMonth(today) ->
+                    ChronoUnit.DAYS.between(today, selectedMonth.plusMonths(1).atDay(25)).toInt().coerceAtLeast(1)
+                selectedMonth.isAfter(cycleMonth(today)) -> selectedMonth.lengthOfMonth()
                 else -> 1
             }
             ((totalLimit - totalBudgetedSpent).coerceAtLeast(0L)) / daysLeft
@@ -142,7 +148,7 @@ class BudgetViewModel(
 
         val monthLabelFmt = DateTimeFormatter.ofPattern("MMM")
         val groupedByMonth = transactions.groupBy { tx ->
-            YearMonth.from(Instant.ofEpochMilli(tx.timestamp).atZone(zone))
+            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate())
         }
         val trend = (5 downTo 0).map { offset ->
             val ym = selectedMonth.minusMonths(offset.toLong())
@@ -206,7 +212,9 @@ class BudgetViewModel(
         amountMajor: Double,
         category: String,
         type: TransactionType,
-        timestamp: Long
+        timestamp: Long,
+        currency: AppCurrency = currencyFlow.value,
+        account: String = ""
     ) {
         val cents = (amountMajor * 100.0).roundToLong()
         if (cents <= 0L) return
@@ -220,7 +228,9 @@ class BudgetViewModel(
                         amountCents = cents,
                         category = category,
                         type = type,
-                        timestamp = timestamp
+                        timestamp = timestamp,
+                        currency = currency.code,
+                        account = account.trim()
                     )
                 )
             } else {
@@ -230,7 +240,9 @@ class BudgetViewModel(
                         amountCents = cents,
                         category = category,
                         type = type,
-                        timestamp = timestamp
+                        timestamp = timestamp,
+                        currency = currency.code,
+                        account = account.trim()
                     )
                 )
             }
@@ -249,25 +261,35 @@ class BudgetViewModel(
         val cents = (limitMajor * 100.0).roundToLong()
         viewModelScope.launch {
             if (cents <= 0L) {
-                dao.deleteLimit(category)
+                dao.deleteLimit(category, currencyFlow.value.code)
             } else {
-                dao.upsertLimit(BudgetLimitEntity(category = category, monthlyLimitCents = cents))
+                dao.upsertLimit(BudgetLimitEntity(category = category, monthlyLimitCents = cents, currency = currencyFlow.value.code))
             }
         }
+    }
+
+    suspend fun importTransactions(entries: List<TransactionEntity>): Int {
+        fun key(tx: TransactionEntity) = listOf(
+            Instant.ofEpochMilli(tx.timestamp).atZone(ZoneId.systemDefault()).toLocalDate().toString(),
+            tx.type.name, tx.category.trim().lowercase(), tx.title.trim().lowercase(),
+            tx.amountCents.toString(), tx.currency, tx.account.trim().lowercase()
+        )
+        val seen = dao.observeTransactions().first().map(::key).toMutableSet()
+        val fresh = entries.filter { seen.add(key(it)) }
+        if (fresh.isNotEmpty()) dao.insertTransactions(fresh)
+        return fresh.size
     }
 
     fun buildCsvExport(): String {
         val zone = ZoneId.systemDefault()
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-        val sb = StringBuilder()
-        sb.appendLine("Date,Type,Category,Title,Amount (${uiState.value.currency.code})")
-        uiState.value.allTransactions.forEach { tx ->
-            val dateStr = Instant.ofEpochMilli(tx.timestamp).atZone(zone).format(fmt)
-            val q = 34.toChar().toString(); val escapedTitle = q + tx.title.replace(q, q + q) + q
-            val amountStr = String.format(java.util.Locale.US, "%.2f", tx.amountCents / 100.0)
-            sb.appendLine("$dateStr,${tx.type.name},${tx.category},$escapedTitle,$amountStr")
+        return buildString {
+            appendLine("Date,Type,Category,Title,Amount,Currency,Account")
+            uiState.value.allTransactions.forEach { tx ->
+                val amount = java.math.BigDecimal.valueOf(tx.amountCents, 2).toPlainString()
+                appendLine(listOf(Instant.ofEpochMilli(tx.timestamp).atZone(zone).format(fmt), tx.type.name, tx.category, tx.title, amount, tx.currency, tx.account).joinToString(",") { csvQuote(it) })
+            }
         }
-        return sb.toString()
     }
 }
 
