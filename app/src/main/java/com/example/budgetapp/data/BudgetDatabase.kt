@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room3.ColumnInfo
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
-import androidx.sqlite.async.executeSQL
+import androidx.sqlite.execSQL
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Delete
@@ -84,13 +84,13 @@ abstract class BudgetDatabase : RoomDatabase() {
                 val legacyCurrency = UserPrefs(context).getCurrency().code
                 val migration = object : Migration(1, 2) {
                     override suspend fun migrate(connection: SQLiteConnection) {
-                        connection.executeSQL("ALTER TABLE transactions ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
-                        connection.executeSQL("ALTER TABLE transactions ADD COLUMN account TEXT NOT NULL DEFAULT ''")
-                        connection.executeSQL("UPDATE transactions SET currency = '$legacyCurrency'")
-                        connection.executeSQL("CREATE TABLE budget_limits_new (category TEXT NOT NULL, monthlyLimitCents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'USD', PRIMARY KEY(category, currency))")
-                        connection.executeSQL("INSERT INTO budget_limits_new (category, monthlyLimitCents, currency) SELECT category, monthlyLimitCents, '$legacyCurrency' FROM budget_limits")
-                        connection.executeSQL("DROP TABLE budget_limits")
-                        connection.executeSQL("ALTER TABLE budget_limits_new RENAME TO budget_limits")
+                        connection.execSQL("ALTER TABLE transactions ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
+                        connection.execSQL("ALTER TABLE transactions ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+                        connection.execSQL("UPDATE transactions SET currency = '$legacyCurrency'")
+                        connection.execSQL("CREATE TABLE budget_limits_new (category TEXT NOT NULL, monthlyLimitCents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'USD', PRIMARY KEY(category, currency))")
+                        connection.execSQL("INSERT INTO budget_limits_new (category, monthlyLimitCents, currency) SELECT category, monthlyLimitCents, '$legacyCurrency' FROM budget_limits")
+                        connection.execSQL("DROP TABLE budget_limits")
+                        connection.execSQL("ALTER TABLE budget_limits_new RENAME TO budget_limits")
                     }
                 }
                 Room.databaseBuilder<BudgetDatabase>(
