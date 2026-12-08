@@ -49,7 +49,7 @@ internal fun parseBudgetCsv(input: String): List<TransactionEntity> {
                 else LocalDateTime.parse(date, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
             val currency = AppCurrency.entries.first { it.code == r[5].trim().uppercase() }
             val amount = r[4].trim().toBigDecimal()
-            require(amount.signum() > 0 && amount.scale() <= currency.decimals)
+            require(amount.signum() > 0 && amount.stripTrailingZeros().scale() <= currency.decimals)
             require(r[2].isNotBlank() && r[3].isNotBlank())
             TransactionEntity(title = r[3].trim(), amountCents = amount.movePointRight(2).longValueExact(),
                 category = r[2].trim(), type = TransactionType.valueOf(r[1].trim().uppercase()),
