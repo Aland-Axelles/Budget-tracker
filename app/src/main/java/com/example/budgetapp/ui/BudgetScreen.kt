@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -151,17 +155,17 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(
+            ExtendedFloatingActionButton(
+                text = { Text("Add expense") },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 onClick = {
                     editingTransaction = null
                     showEditorSheet = true
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = CircleShape
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add Transaction")
-            }
+                shape = RoundedCornerShape(18.dp)
+            )
         },
         bottomBar = {
             NavigationBar(
@@ -172,7 +176,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text("Overview") }
+                    label = { Text("Home") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -186,6 +190,8 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                     icon = { Icon(Icons.Rounded.ReceiptLong, contentDescription = null) },
                     label = { Text("Activity") }
                 )
+                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { Icon(Icons.Rounded.PieChart, null) }, label = { Text("Insights") })
+                NavigationBarItem(selected = selectedTab == 4, onClick = { selectedTab = 4 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Settings") })
             }
         }
     ) { padding ->
@@ -210,7 +216,8 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 onNextMonth = viewModel::nextMonth,
                 onEditLimit = { cat -> editingLimitCategory = cat }
             )
-            2 -> ActivityAndSettingsTab(
+            3 -> InsightsTab(state, Modifier.padding(padding), viewModel::previousMonth, viewModel::nextMonth)
+            2, 4 -> ActivityAndSettingsTab(
                 state = state,
                 modifier = Modifier.padding(padding),
                 onEditTransaction = { tx ->
@@ -218,6 +225,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                     showEditorSheet = true
                 },
                 onDeleteTransaction = ::handleDelete,
+                settingsOnly = selectedTab == 4,
                 onCurrencyChange = viewModel::setCurrency,
                 onToggleTheme = viewModel::setDarkTheme,
                 onExportCsv = {
@@ -318,7 +326,7 @@ private fun OverviewTab(
 ) {
     val zone = ZoneId.systemDefault()
     val grouped = remember(state.monthTransactions) {
-        state.monthTransactions.groupBy { tx ->
+        state.monthTransactions.sortedByDescending { it.timestamp }.take(5).groupBy { tx ->
             Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate()
         }
     }
@@ -357,14 +365,15 @@ private fun OverviewTab(
             )
         }
 
-        if (state.spendingSlices.isNotEmpty()) {
-            item {
-                SectionCard(title = "Spending Breakdown") {
-                    SpendingDonutChart(
-                        slices = state.spendingSlices,
-                        totalSpentCents = state.monthExpenseCents,
-                        currency = state.currency
-                    )
+        item {
+            SectionCard(title = "Budget remaining") {
+                if (state.totalBudgetLimitCents == 0L) {
+                    Text("Set category limits in Budgets to plan your spending.")
+                } else {
+                    Text(state.currency.format(state.totalBudgetLimitCents - state.totalBudgetedSpentCents), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Across categories with limits", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(progress = { (state.totalBudgetedSpentCents.toFloat() / state.totalBudgetLimitCents).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -376,7 +385,7 @@ private fun OverviewTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Recent Activity",
+                    text = "Recent transactions",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -448,7 +457,7 @@ private fun HeroBalanceCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Monthly Net",
+                    text = "Money left this month",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White.copy(alpha = 0.78f)
                 )
@@ -476,7 +485,7 @@ private fun HeroBalanceCard(
                 color = Color.White
             )
             Text(
-                text = "Total wallet balance: ${currency.format(allTimeBalance)}",
+                text = "All-time recorded net: ${currency.format(allTimeBalance)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.65f)
             )
@@ -625,11 +634,6 @@ private fun BudgetsTab(
             }
         }
 
-        item {
-            SectionCard(title = "6-Month Cash Flow") {
-                SixMonthBarChart(points = state.sixMonthTrend)
-            }
-        }
 
         item {
             Text(
@@ -734,6 +738,7 @@ private fun ActivityAndSettingsTab(
     modifier: Modifier = Modifier,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
+    settingsOnly: Boolean,
     onCurrencyChange: (AppCurrency) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onExportCsv: () -> Unit
@@ -760,13 +765,13 @@ private fun ActivityAndSettingsTab(
     ) {
         item {
             Text(
-                text = "Activity & Preferences",
+                text = if (settingsOnly) "Settings" else "Transactions",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        item {
+        if (settingsOnly) item {
             SectionCard(title = "Preferences & Data") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -810,7 +815,7 @@ private fun ActivityAndSettingsTab(
             }
         }
 
-        item {
+        if (!settingsOnly) item {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -829,7 +834,7 @@ private fun ActivityAndSettingsTab(
             )
         }
 
-        item {
+        if (!settingsOnly) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = typeFilter == null,
@@ -849,14 +854,14 @@ private fun ActivityAndSettingsTab(
             }
         }
 
-        if (filtered.isEmpty()) {
+        if (!settingsOnly && filtered.isEmpty()) {
             item {
                 EmptyStateCard(
                     title = "No matching transactions",
                     subtitle = "Try clearing your search or filter, or tap + to add a new entry."
                 )
             }
-        } else {
+        } else if (!settingsOnly) {
             items(filtered, key = { it.id }) { tx ->
                 TransactionItemCard(
                     transaction = tx,
@@ -934,14 +939,7 @@ private fun TransactionItemCard(
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.bodyMedium
             )
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    Icons.Rounded.Delete,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+
         }
     }
 }
@@ -985,6 +983,8 @@ private fun TransactionEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1253,5 +1253,32 @@ private fun formatDateHeader(date: LocalDate): String {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         else -> date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+    }
+}
+
+@Composable
+private fun InsightsTab(state: BudgetUiState, modifier: Modifier, previous: () -> Unit, next: () -> Unit) {
+    LazyColumn(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
+        item { MonthSwitcherBar(state.selectedMonth, previous, next) }
+        item {
+            SectionCard(title = "Monthly cash flow") {
+                Text("Income: " + state.currency.format(state.monthIncomeCents))
+                Text("Expenses: " + state.currency.format(state.monthExpenseCents))
+                Text("Net: " + state.currency.format(state.monthBalanceCents), fontWeight = FontWeight.Bold)
+                Text(if (state.monthIncomeCents > 0) "Savings rate: " + state.savingsRatePercent + "%" else "Record income to calculate your savings rate.")
+            }
+        }
+        item { SectionCard(title = "Six-month trend") { SixMonthBarChart(points = state.sixMonthTrend) } }
+        if (state.spendingSlices.isNotEmpty()) {
+            item { SectionCard(title = "Where your money goes") { SpendingDonutChart(slices = state.spendingSlices, totalSpentCents = state.monthExpenseCents, currency = state.currency) } }
+            items(state.spendingSlices, key = { it.category }) { slice ->
+                SectionCard(title = slice.category) {
+                    Text(state.currency.format(slice.spentCents), fontWeight = FontWeight.Bold)
+                    val share = if (state.monthExpenseCents > 0) slice.spentCents.toFloat() / state.monthExpenseCents else 0f
+                    LinearProgressIndicator(progress = { share.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    Text(String.format(Locale.US, "%.1f%% of monthly spending", share * 100))
+                }
+            }
+        } else item { EmptyStateCard("No spending yet", "Record expenses to see your spending breakdown.") }
     }
 }
