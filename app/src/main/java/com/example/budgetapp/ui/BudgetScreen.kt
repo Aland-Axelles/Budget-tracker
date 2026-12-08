@@ -1,6 +1,29 @@
 package com.example.budgetapp.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.ui.semantics.Role
+import com.example.budgetapp.ui.theme.Citron
+import com.example.budgetapp.ui.theme.Ink
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.statusBarsPadding
 import kotlinx.coroutines.Dispatchers
@@ -215,53 +238,38 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Budget tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(AppCurrency.USD, AppCurrency.IQD).forEach { curr ->
-                        FilterChip(selected = state.currency == curr, onClick = { viewModel.setCurrency(curr) }, label = { Text(curr.code) })
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("folio.", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("PERSONAL FINANCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.3.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Row(Modifier.padding(3.dp)) {
+                            (listOf(AppCurrency.USD, AppCurrency.IQD) + state.currency).distinct().forEach { curr ->
+                                Surface(onClick = { viewModel.setCurrency(curr) }, shape = RoundedCornerShape(50),
+                                    color = if (state.currency == curr) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    contentColor = if (state.currency == curr) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
+                                    Box(Modifier.heightIn(min = 42.dp).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) { Text(curr.code, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
+                                }
+                            }
+                        }
                     }
+                    IconButton(onClick = { selectedTab = 4 }) { Icon(Icons.Rounded.Settings, "Settings") }
                 }
             }
         },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                text = { Text("Add expense") },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                onClick = {
-                    editingTransaction = null
-                    showEditorSheet = true
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(18.dp)
-            )
-        },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 0.dp
-            ) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text("Home") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Rounded.PieChart, contentDescription = null) },
-                    label = { Text("Budgets") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Rounded.ReceiptLong, contentDescription = null) },
-                    label = { Text("Activity") }
-                )
-                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { Icon(Icons.Rounded.PieChart, null) }, label = { Text("Insights") })
-                NavigationBarItem(selected = selectedTab == 4, onClick = { selectedTab = 4 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Settings") })
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                    FolioNavItem("Home", Icons.Rounded.Home, selectedTab == 0, { selectedTab = 0 }, Modifier.weight(1f))
+                    FolioNavItem("Activity", Icons.Rounded.ReceiptLong, selectedTab == 2, { selectedTab = 2 }, Modifier.weight(1f))
+                    Surface(onClick = { editingTransaction = null; showEditorSheet = true }, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(21.dp), modifier = Modifier.size(60.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add expense", modifier = Modifier.size(32.dp)) }
+                    }
+                    FolioNavItem("Plan", Icons.Rounded.AccountBalanceWallet, selectedTab == 1, { selectedTab = 1 }, Modifier.weight(1f))
+                    FolioNavItem("Insights", Icons.Rounded.BarChart, selectedTab == 3, { selectedTab = 3 }, Modifier.weight(1f))
+                }
             }
         }
     ) { padding ->
@@ -408,7 +416,7 @@ private fun OverviewTab(
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 88.dp)
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
             MonthSwitcherBar(
@@ -438,12 +446,13 @@ private fun OverviewTab(
         }
 
         item {
-            SectionCard(title = "Budget remaining") {
+            SectionCard(title = "Your spending plan") {
                 if (state.totalBudgetLimitCents == 0L) {
                     Text("Set category limits in Budgets to plan your spending.")
                 } else {
                     Text(state.currency.format(state.totalBudgetLimitCents - state.totalBudgetedSpentCents), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Across categories with limits", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Remaining across categories with limits", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    state.dailySafeToSpendCents?.let { Text(state.currency.format(it) + " / day in remaining category budget", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(progress = { (state.totalBudgetedSpentCents.toFloat() / state.totalBudgetLimitCents).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 }
@@ -457,7 +466,7 @@ private fun OverviewTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Recent transactions",
+                    text = "Recent activity",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -500,128 +509,46 @@ private fun OverviewTab(
 }
 
 @Composable
-private fun HeroBalanceCard(
-    monthBalance: Long,
-    monthIncome: Long,
-    monthExpense: Long,
-    allTimeBalance: Long,
-    savingsRate: Int,
-    currency: AppCurrency
-) {
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF065F46),
-            Color(0xFF0F172A)
-        )
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(gradient)
-            .padding(20.dp)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Money left this month",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.78f)
-                )
-                if (monthIncome > 0) {
-                    Surface(
-                        color = if (savingsRate >= 0) Emerald.copy(alpha = 0.22f) else CoralRed.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = if (savingsRate >= 0) "$savingsRate% saved" else "${kotlin.math.abs(savingsRate)}% over",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (savingsRate >= 0) Color(0xFFA7F3D0) else Color(0xFFFDA4AF),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = currency.format(monthBalance),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-            Text(
-                text = "All-time recorded net: ${currency.format(allTimeBalance)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.65f)
-            )
-
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                MetricPill(
-                    label = "Income",
-                    amount = currency.format(monthIncome),
-                    icon = Icons.Rounded.ArrowDownward,
-                    tint = Color(0xFF34D399),
-                    modifier = Modifier.weight(1f)
-                )
-                MetricPill(
-                    label = "Expenses",
-                    amount = currency.format(monthExpense),
-                    icon = Icons.Rounded.ArrowUpward,
-                    tint = Color(0xFFFB7185),
-                    modifier = Modifier.weight(1f)
-                )
-            }
+private fun FolioNavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Column(modifier.clickable(role = Role.Tab, onClick = onClick).padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent).padding(horizontal = 13.dp, vertical = 7.dp)) {
+            Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun MetricPill(
-    label: String,
-    amount: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.2f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+private fun HeroBalanceCard(monthBalance: Long, monthIncome: Long, monthExpense: Long, allTimeBalance: Long, savingsRate: Int, currency: AppCurrency) {
+    val ratio = if (monthIncome > 0L) (monthExpense.toDouble() / monthIncome).toFloat().coerceIn(0f, 1f) else 0f
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Citron).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("CYCLE NET", color = Ink.copy(alpha = .75f), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.6.sp)
+            Surface(shape = CircleShape, color = Ink.copy(alpha = .08f), contentColor = Ink) { Text(currency.code, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
         }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
-            Text(
-                text = amount,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Text(currency.format(monthBalance), color = Ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = if (currency.format(monthBalance).length > 13) 34.sp else if (currency.format(monthBalance).length > 10) 42.sp else 52.sp), maxLines = 1)
+        Text("All-time recorded net  " + currency.format(allTimeBalance), color = Ink.copy(alpha = .78f), style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(2.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Income used", color = Ink, style = MaterialTheme.typography.labelMedium)
+            Text(if (monthIncome > 0L) String.format(Locale.US, "%.0f%%", monthExpense.toDouble() / monthIncome * 100) else "No income recorded", color = Ink, style = MaterialTheme.typography.labelMedium)
         }
+        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), color = Ink, trackColor = Ink.copy(alpha = .13f))
+        HorizontalDivider(color = Ink.copy(alpha = .15f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FolioMetric("Inflow", currency.format(monthIncome), Icons.Rounded.ArrowDownward, Modifier.weight(1f))
+            FolioMetric("Outflow", currency.format(monthExpense), Icons.Rounded.ArrowUpward, Modifier.weight(1f))
+        }
+    }
+}
+@Composable
+private fun FolioMetric(label: String, amount: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, null, tint = Ink, modifier = Modifier.size(17.dp))
+            Text(label, color = Ink.copy(alpha = .76f), style = MaterialTheme.typography.labelMedium)
+        }
+        Text(amount, color = Ink, fontWeight = FontWeight.Bold, fontSize = if (amount.length > 12) 15.sp else 19.sp)
     }
 }
 
@@ -638,7 +565,7 @@ private fun BudgetsTab(
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 88.dp)
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
             MonthSwitcherBar(
@@ -747,7 +674,7 @@ private fun CategoryBudgetCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -834,7 +761,7 @@ private fun ActivityAndSettingsTab(
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
     ) {
         item {
             Text(
@@ -975,7 +902,7 @@ private fun TransactionItemCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Row(
             modifier = Modifier
@@ -1303,7 +1230,7 @@ private fun SectionCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
@@ -1323,7 +1250,7 @@ private fun EmptyStateCard(title: String, subtitle: String) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -1353,7 +1280,7 @@ private fun formatDateHeader(date: LocalDate): String {
 
 @Composable
 private fun InsightsTab(state: BudgetUiState, modifier: Modifier, previous: () -> Unit, next: () -> Unit) {
-    LazyColumn(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 100.dp)) {
+    LazyColumn(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { MonthSwitcherBar(state.selectedMonth, previous, next) }
         item {
             SectionCard(title = "Monthly cash flow") {
