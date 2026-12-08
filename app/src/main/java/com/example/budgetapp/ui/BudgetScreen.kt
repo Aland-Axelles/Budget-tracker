@@ -1,6 +1,10 @@
 package com.example.budgetapp.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.statusBarsPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -120,6 +124,28 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingLimitCategory by remember { mutableStateOf<String?>(null) }
+    var importPreview by remember { mutableStateOf<List<TransactionEntity>?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                importPreview = withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("Cannot open CSV")
+                    val text = input.bufferedReader().use { reader ->
+                        val data = CharArray(2_000_001)
+                        var count = 0
+                        while (count < data.size) {
+                            val n = reader.read(data, count, data.size - count)
+                            if (n < 0) break
+                            count += n
+                        }
+                        String(data, 0, count)
+                    }
+                    parseBudgetCsv(text)
+                }
+            } catch (e: Exception) { snackbarHostState.showSnackbar(e.message ?: "Import failed") }
+        }
+    }
 
     val csvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -151,9 +177,53 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         }
     }
 
+    if (showEditorSheet) {
+        TransactionEditorSheet(
+            existing = editingTransaction,
+            currency = state.currency,
+            onDismiss = {
+                showEditorSheet = false
+                editingTransaction = null
+            },
+            onSave = { title, amount, category, type, timestamp, currency, account ->
+                viewModel.saveTransaction(
+                    existingId = editingTransaction?.id,
+                    title = title,
+                    amountMajor = amount,
+                    category = category,
+                    type = type,
+                    timestamp = timestamp,
+                    currency = currency,
+                    account = account
+                )
+                viewModel.setCurrency(currency)
+                showEditorSheet = false
+                editingTransaction = null
+            },
+            onDelete = editingTransaction?.let { tx ->
+                {
+                    showEditorSheet = false
+                    editingTransaction = null
+                    handleDelete(tx)
+                }
+            }
+        )
+        return
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Budget tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(AppCurrency.USD, AppCurrency.IQD).forEach { curr ->
+                        FilterChip(selected = state.currency == curr, onClick = { viewModel.setCurrency(curr) }, label = { Text(curr.code) })
+                    }
+                }
+            }
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 text = { Text("Add expense") },
@@ -226,6 +296,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 },
                 onDeleteTransaction = ::handleDelete,
                 settingsOnly = selectedTab == 4,
+                onImportCsv = { importLauncher.launch(arrayOf("text/*", "application/csv", "application/octet-stream")) },
                 onCurrencyChange = viewModel::setCurrency,
                 onToggleTheme = viewModel::setDarkTheme,
                 onExportCsv = {
@@ -236,33 +307,34 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         }
     }
 
-    if (showEditorSheet) {
-        TransactionEditorSheet(
-            existing = editingTransaction,
-            currency = state.currency,
-            onDismiss = {
-                showEditorSheet = false
-                editingTransaction = null
-            },
-            onSave = { title, amount, category, type, timestamp ->
-                viewModel.saveTransaction(
-                    existingId = editingTransaction?.id,
-                    title = title,
-                    amountMajor = amount,
-                    category = category,
-                    type = type,
-                    timestamp = timestamp
-                )
-                showEditorSheet = false
-                editingTransaction = null
-            },
-            onDelete = editingTransaction?.let { tx ->
-                {
-                    showEditorSheet = false
-                    editingTransaction = null
-                    handleDelete(tx)
+    importPreview?.let { entries ->
+        AlertDialog(
+            onDismissRequest = { if (!importing) importPreview = null },
+            title = { Text("Review import") },
+            text = {
+                Column(Modifier.height(300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${entries.size} entries. Exact matching entries are skipped.")
+                    entries.groupBy { it.currency }.forEach { (code, list) ->
+                        Text("$code · ${list.size} entries", fontWeight = FontWeight.Bold)
+                    }
+                    entries.forEach { tx ->
+                        val curr = AppCurrency.entries.first { it.code == tx.currency }
+                        Text("${tx.title} · ${tx.type.name.lowercase()} · ${curr.format(tx.amountCents)}" + if (tx.account.isNotBlank()) " · ${tx.account}" else "")
+                    }
                 }
-            }
+            },
+            confirmButton = { TextButton(enabled = !importing, onClick = {
+                importing = true
+                scope.launch {
+                    try {
+                        val added = viewModel.importTransactions(entries)
+                        importPreview = null
+                        snackbarHostState.showSnackbar("Imported $added entries; ${entries.size - added} skipped")
+                    } catch (e: Exception) { snackbarHostState.showSnackbar(e.message ?: "Import failed") }
+                    finally { importing = false }
+                }
+            }) { Text(if (importing) "Importing…" else "Import") } },
+            dismissButton = { TextButton(enabled = !importing, onClick = { importPreview = null }) { Text("Cancel") } }
         )
     }
 
@@ -288,7 +360,7 @@ private fun MonthSwitcherBar(
     onNext: () -> Unit,
     trailingAction: @Composable (() -> Unit)? = null
 ) {
-    val label = selectedMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+    val label = selectedMonth.atDay(25).format(DateTimeFormatter.ofPattern("MMM d")) + " – " + selectedMonth.plusMonths(1).atDay(24).format(DateTimeFormatter.ofPattern("MMM d, yy"))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -739,6 +811,7 @@ private fun ActivityAndSettingsTab(
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
     settingsOnly: Boolean,
+    onImportCsv: () -> Unit,
     onCurrencyChange: (AppCurrency) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onExportCsv: () -> Unit
@@ -810,8 +883,9 @@ private fun ActivityAndSettingsTab(
                 ) {
                     Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Export All Transactions (CSV)")
+                    Text("Export ${state.currency.code} transactions (CSV)")
                 }
+                OutlinedButton(onClick = onImportCsv, modifier = Modifier.fillMaxWidth()) { Text("Import transactions (CSV)") }
             }
         }
 
@@ -927,7 +1001,7 @@ private fun TransactionItemCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${transaction.category} · $timeText",
+                    text = "${transaction.category} · $timeText" + if (transaction.account.isNotBlank()) " · ${transaction.account}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -950,10 +1024,13 @@ private fun TransactionEditorSheet(
     existing: TransactionEntity?,
     currency: AppCurrency,
     onDismiss: () -> Unit,
-    onSave: (String, Double, String, TransactionType, Long) -> Unit,
+    onSave: (String, Double, String, TransactionType, Long, AppCurrency, String) -> Unit,
     onDelete: (() -> Unit)?
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    BackHandler(onBack = onDismiss)
+    val context = LocalContext.current
+    var entryCurrency by remember { mutableStateOf(AppCurrency.entries.firstOrNull { it.code == existing?.currency } ?: currency) }
+    var account by remember { mutableStateOf(existing?.account ?: "") }
     var type by remember { mutableStateOf(existing?.type ?: TransactionType.EXPENSE) }
     val availableCategories = CategoryCatalog.forType(type)
     var selectedCategory by remember(type) {
@@ -974,28 +1051,27 @@ private fun TransactionEditorSheet(
     var timestamp by remember { mutableLongStateOf(existing?.timestamp ?: System.currentTimeMillis()) }
     var datePreset by remember { mutableIntStateOf(0) } // 0 = Today/Existing, 1 = Yesterday
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close editor") }
                 Text(
-                    text = if (existing == null) "New Transaction" else "Edit Transaction",
+                    modifier = Modifier.weight(1f),
+                    text = if (existing == null) "New transaction" else "Edit transaction",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1027,6 +1103,11 @@ private fun TransactionEditorSheet(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf(AppCurrency.USD, AppCurrency.IQD) + listOf(entryCurrency)).distinct().forEach { curr ->
+                    FilterChip(selected = entryCurrency == curr, onClick = { entryCurrency = curr }, label = { Text(curr.code) })
+                }
+            }
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { input ->
@@ -1034,14 +1115,14 @@ private fun TransactionEditorSheet(
                         amountText = input
                     }
                 },
-                label = { Text("Amount (${currency.code})") },
+                label = { Text("Amount (${entryCurrency.code})") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            val quickAmounts = if (currency == AppCurrency.IQD) {
+            val quickAmounts = if (entryCurrency == AppCurrency.IQD) {
                 listOf(5000, 10000, 25000, 50000)
             } else {
                 listOf(5, 10, 25, 50)
@@ -1106,7 +1187,13 @@ private fun TransactionEditorSheet(
                 }
             }
 
-            if (existing == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Cash", "Qi Card", "Bank").forEach { name ->
+                    FilterChip(selected = account == name, onClick = { account = if (account == name) "" else name }, label = { Text(name) })
+                }
+            }
+            OutlinedTextField(value = account, onValueChange = { account = it }, label = { Text("Account (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            run {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = datePreset == 0,
@@ -1124,13 +1211,21 @@ private fun TransactionEditorSheet(
                         },
                         label = { Text("Yesterday") }
                     )
+                    TextButton(onClick = {
+                        val date = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+                        android.app.DatePickerDialog(context, { _, year, month, day ->
+                            timestamp = LocalDate.of(year, month + 1, day).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            datePreset = 2
+                        }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+                    }) { Text("Pick date") }
                 }
             }
 
+            Text(Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate().toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
             Button(
-                onClick = { onSave(title, parsedAmount, selectedCategory, type, timestamp) },
-                enabled = parsedAmount > 0.0,
+                onClick = { onSave(title, parsedAmount, selectedCategory, type, timestamp, entryCurrency, account) },
+                enabled = parsedAmount.isFinite() && parsedAmount > 0.0 && (entryCurrency.decimals != 0 || parsedAmount % 1.0 == 0.0),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
