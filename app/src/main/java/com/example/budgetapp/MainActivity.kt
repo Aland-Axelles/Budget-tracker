@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
             val state by vm.uiState.collectAsStateWithLifecycle()
 
             BudgetTheme(darkTheme = state.darkTheme) {
-                BudgetAppRoot(viewModel = vm)
+                BudgetAppRoot(viewModel = vm, openFullEntry = intent.getBooleanExtra("open_full_entry", false))
             }
         }
     }

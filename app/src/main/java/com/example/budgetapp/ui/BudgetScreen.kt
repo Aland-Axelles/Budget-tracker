@@ -139,7 +139,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BudgetAppRoot(viewModel: BudgetViewModel) {
+fun BudgetAppRoot(viewModel: BudgetViewModel, openFullEntry: Boolean = false) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val wallet by viewModel.walletState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -147,7 +147,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
     val context = LocalContext.current
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var showEditorSheet by remember { mutableStateOf(false) }
+    var showEditorSheet by remember { mutableStateOf(openFullEntry) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingLimitCategory by remember { mutableStateOf<String?>(null) }
     var importPreview by remember { mutableStateOf<List<TransactionEntity>?>(null) }
@@ -282,8 +282,8 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                     FolioNavItem("Home", Icons.Rounded.Home, selectedTab == 0, { selectedTab = 0 }, Modifier.weight(1f))
                     FolioNavItem("Activity", Icons.Rounded.ReceiptLong, selectedTab == 2, { selectedTab = 2 }, Modifier.weight(1f))
-                    Surface(onClick = { editingTransaction = null; showEditorSheet = true }, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(21.dp), modifier = Modifier.size(60.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add expense", modifier = Modifier.size(32.dp)) }
+                    Surface(onClick = { context.startActivity(com.example.budgetapp.QuickEntryActivity.intent(context)) }, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(21.dp), modifier = Modifier.size(60.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Quick entry", modifier = Modifier.size(32.dp)) }
                     }
                     FolioNavItem("Wallets", Icons.Rounded.AccountBalanceWallet, selectedTab == 5, { selectedTab = 5 }, Modifier.weight(1f))
                     FolioNavItem("Insights", Icons.Rounded.BarChart, selectedTab == 3, { selectedTab = 3 }, Modifier.weight(1f))

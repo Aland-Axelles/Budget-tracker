@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.budgetapp"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "4.1-clarity"
+        versionCode = 7
+        versionName = "4.2-quick-entry"
     }
 
     buildTypes {

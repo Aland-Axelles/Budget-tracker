@@ -18,6 +18,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".QuickEntryActivity" android:exported="false" android:theme="@style/Theme.BudgetApp" />
+        <receiver android:name=".QuickActionsWidget" android:exported="false" android:label="Folio quick actions">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_actions" />
+        </receiver>
+        <receiver android:name=".ExpenseWidget" android:exported="false" android:label="Folio add expense">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_expense" />
+        </receiver>
     </application>
 
 </manifest>
