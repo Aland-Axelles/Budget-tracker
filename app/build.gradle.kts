@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.budgetapp"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "4.0-wallets"
+        versionCode = 6
+        versionName = "4.1-clarity"
     }
 
     buildTypes {
@@ -37,6 +37,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

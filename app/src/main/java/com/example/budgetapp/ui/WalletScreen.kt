@@ -26,7 +26,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Modifier = Modifier, onBack: () -> Unit, onEditEntry: (TransactionEntity) -> Unit) {
+internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Modifier = Modifier, onBack: () -> Unit, onEditEntry: (TransactionEntity) -> Unit, hideSummary: Boolean = false) {
     var create by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<AccountBalance?>(null) }
     var transfer by remember { mutableStateOf(false) }
@@ -34,6 +34,7 @@ internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Mod
     var category by remember { mutableStateOf(false) }
     var rate by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Pair<String,String>?>(null) }
+    fun money(code: String, cents: Long) = if (hideSummary) "••••" else currencyOf(code).format(cents)
     val selectedAccount = state.accounts.firstOrNull { it.account.name to it.account.currency == selected }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -44,9 +45,10 @@ internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Mod
             val a = selectedAccount.account
             WalletCard {
                 Text("CURRENT BALANCE", style = MaterialTheme.typography.labelMedium)
-                Text(currencyOf(a.currency).format(selectedAccount.balanceCents), style = MaterialTheme.typography.headlineLarge)
-                Text("Opening balance: " + currencyOf(a.currency).format(a.openingCents))
-                OutlinedButton(onClick = { editing = selectedAccount }) { Text("Adjust opening balance") }
+                Text(money(a.currency, selectedAccount.balanceCents), style = MaterialTheme.typography.headlineLarge)
+                Text("Opening balance: " + money(a.currency, a.openingCents))
+                Text(if (a.excluded) "Excluded from available balance" else "Included in available balance", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { editing = selectedAccount }) { Text("Account settings / reconcile") }
             }
             Text("Account activity", style = MaterialTheme.typography.titleLarge)
             val entries = state.transactions.filter { it.account == a.name && it.currency == a.currency }
@@ -68,8 +70,9 @@ internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Mod
             Text("Balances include opening funds and all recorded account activity.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             state.accounts.groupBy { it.account.currency }.forEach { (code, accounts) ->
                 WalletCard {
-                    Text(code + " TOTAL", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(currencyOf(code).format(accounts.sumOf { it.balanceCents }), style = MaterialTheme.typography.headlineMedium)
+                    Text(code + " AVAILABLE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(money(code, state.totalFor(code)), style = MaterialTheme.typography.headlineMedium)
+                    if (accounts.any { it.account.excluded }) Text("Including excluded: " + money(code, state.totalFor(code, true)), style = MaterialTheme.typography.bodySmall)
                 }
                 accounts.forEach { balance ->
                     val a = balance.account
@@ -78,9 +81,9 @@ internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Mod
                             Icon(Icons.Rounded.AccountBalanceWallet, null, tint = MaterialTheme.colorScheme.primary)
                             Column(Modifier.weight(1f)) {
                                 Text(a.name.ifBlank { "Unassigned" }, fontWeight = FontWeight.Bold)
-                                Text(a.currency, style = MaterialTheme.typography.labelMedium)
+                                Text(a.currency + if (a.excluded) " · Excluded" else "", style = MaterialTheme.typography.labelMedium)
                             }
-                            Text(currencyOf(a.currency).format(balance.balanceCents), fontWeight = FontWeight.Bold)
+                            Text(money(a.currency, balance.balanceCents), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -97,10 +100,10 @@ internal fun WalletScreen(state: WalletState, vm: BudgetViewModel, modifier: Mod
                 Text("Used as the default for new USD/IQD transfers; each transfer keeps its actual amounts.", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { rate = true }) { Text("Set rate") }
                 if (state.usdIqdRate.isNotBlank()) {
-                    val usd = state.accounts.filter { it.account.currency == "USD" }.sumOf { it.balanceCents }
-                    val iqd = state.accounts.filter { it.account.currency == "IQD" }.sumOf { it.balanceCents }
+                    val usd = state.totalFor("USD")
+                    val iqd = state.totalFor("IQD")
                     val total = runCatching { BigDecimal.valueOf(usd,2) + BigDecimal.valueOf(iqd,2).divide(state.usdIqdRate.toBigDecimal(), MathContext.DECIMAL64) }.getOrNull()
-                    if (total != null) Text("Approx. USD + IQD total: $" + total.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(), fontWeight = FontWeight.Bold)
+                    if (total != null) Text("Available USD + IQD: " + if (hideSummary) "••••" else "$" + total.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(), fontWeight = FontWeight.Bold)
                 }
             }
             WalletCard {
@@ -135,6 +138,7 @@ private fun TransferRow(tx: WalletTransfer, onClick: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(tx.fromName + " → " + tx.toName, fontWeight = FontWeight.Bold)
             Text(currencyOf(tx.fromCurrency).format(tx.sentCents) + " → " + currencyOf(tx.toCurrency).format(tx.receivedCents))
+            if (tx.fromCurrency != tx.toCurrency) Text("Actual rate: " + BigDecimal.valueOf(tx.receivedCents).divide(BigDecimal.valueOf(tx.sentCents), MathContext.DECIMAL64).stripTrailingZeros().toPlainString() + " " + tx.toCurrency + "/" + tx.fromCurrency, style = MaterialTheme.typography.bodySmall)
             Text(walletDate(tx.timestamp) + if (tx.note.isBlank()) "" else " · " + tx.note, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -144,11 +148,13 @@ private fun TransferRow(tx: WalletTransfer, onClick: () -> Unit) {
 private fun AccountDialog(state: WalletState, existing: AccountBalance?, dismiss: () -> Unit, save: (WalletAccount) -> Unit) {
     var name by remember { mutableStateOf(existing?.account?.name ?: "") }
     var code by remember { mutableStateOf(existing?.account?.currency ?: "USD") }
-    var amount by remember { mutableStateOf(majorText(existing?.account?.openingCents ?: 0L)) }
+    var reconcile by remember { mutableStateOf(existing != null) }
+    var excluded by remember { mutableStateOf(existing?.account?.excluded ?: false) }
+    var amount by remember { mutableStateOf(majorText(existing?.balanceCents ?: 0L)) }
     val currency = currencyOf(code)
     val parsed = parseWalletAmount(amount, currency, signed = true)
     val duplicate = existing == null && state.accounts.any { it.account.name.equals(name.trim(), true) && it.account.currency == code }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(if (existing == null) "New account" else "Opening balance") },
+    AlertDialog(onDismissRequest = dismiss, title = { Text(if (existing == null) "New account" else "Account settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (existing == null) {
@@ -157,12 +163,17 @@ private fun AccountDialog(state: WalletState, existing: AccountBalance?, dismiss
                         AppCurrency.entries.forEach { c -> FilterChip(selected = code == c.code, onClick = { code = c.code }, label = { Text(c.code) }) }
                     }
                 } else Text(existing.account.name.ifBlank { "Unassigned" } + " · " + code)
-                OutlinedTextField(amount, { amount = it }, label = { Text("Opening balance ($code)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                Text("Enter funds held before your earliest recorded activity. A negative opening balance is allowed.", style = MaterialTheme.typography.bodySmall)
-                if (existing != null && parsed != null) Text("New current balance: " + currency.format(parsed + existing.recordedNet))
+                if (existing != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = reconcile, onClick = { reconcile = true; amount = majorText(existing.balanceCents) }, label = { Text("Current") })
+                    FilterChip(selected = !reconcile, onClick = { reconcile = false; amount = majorText(existing.account.openingCents) }, label = { Text("Opening") })
+                }
+                OutlinedTextField(amount, { amount = it }, label = { Text(if (reconcile) "Actual current balance ($code)" else "Opening balance ($code)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Text(if (reconcile) "Reconciliation changes the opening balance, not income or spending." else "Enter funds held before your earliest recorded activity.", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Exclude from available total", Modifier.weight(1f)); Switch(checked = excluded, onCheckedChange = { excluded = it }) }
+                if (existing != null && parsed != null) Text("New current balance: " + currency.format(if (reconcile) parsed else parsed + existing.recordedNet))
                 if (duplicate) Text("This account already exists.", color = MaterialTheme.colorScheme.error)
             }
-        }, confirmButton = { TextButton(enabled = parsed != null && (existing != null || name.trim().isNotEmpty()) && !duplicate, onClick = { parsed?.let { save(WalletAccount(name.trim(), code, it)) } }) { Text("Save") } },
+        }, confirmButton = { TextButton(enabled = parsed != null && (existing != null || name.trim().isNotEmpty()) && !duplicate, onClick = { parsed?.let { save(WalletAccount(name.trim(), code, if (reconcile && existing != null) it - existing.recordedNet else it, excluded)) } }) { Text("Save") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 

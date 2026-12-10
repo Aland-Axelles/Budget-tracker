@@ -49,7 +49,12 @@ data class MonthlyBarPoint(
     val isSelected: Boolean
 )
 
-private fun cycleMonth(date: LocalDate): YearMonth = YearMonth.from(if (date.dayOfMonth < 25) date.minusMonths(1) else date)
+internal fun cycleStart(month: YearMonth, day: Int): LocalDate = month.atDay(day.coerceIn(1,month.lengthOfMonth()))
+internal fun cycleMonth(date: LocalDate, day: Int = 25): YearMonth {
+    val month = YearMonth.from(date)
+    return if (date.isBefore(cycleStart(month, day))) month.minusMonths(1) else month
+}
+private data class DisplayPrefs(val currency: AppCurrency, val dark: Boolean, val hide: Boolean)
 
 data class BudgetUiState(
     val selectedMonth: YearMonth = cycleMonth(LocalDate.now()),
@@ -67,7 +72,9 @@ data class BudgetUiState(
     val spendingSlices: List<CategoryProgress> = emptyList(),
     val sixMonthTrend: List<MonthlyBarPoint> = emptyList(),
     val currency: AppCurrency = AppCurrency.USD,
-    val darkTheme: Boolean = true
+    val darkTheme: Boolean = true,
+    val cycleDay: Int = 25,
+    val hideSummary: Boolean = false
 )
 
 class BudgetViewModel(
@@ -75,7 +82,9 @@ class BudgetViewModel(
     private val prefs: UserPrefs
 ) : ViewModel() {
 
-    private val selectedMonthFlow = MutableStateFlow(cycleMonth(LocalDate.now()))
+    private val cycleDayFlow = MutableStateFlow(prefs.getCycleDay())
+    private val hideSummaryFlow = MutableStateFlow(prefs.hideSummary())
+    private val selectedMonthFlow = MutableStateFlow(cycleMonth(LocalDate.now(), prefs.getCycleDay()))
     private val currencyFlow = MutableStateFlow(prefs.getCurrency())
     private val darkThemeFlow = MutableStateFlow(prefs.isDarkTheme())
 
@@ -101,10 +110,11 @@ class BudgetViewModel(
     val uiState: StateFlow<BudgetUiState> = combine(
         dao.observeTransactions(),
         dao.observeLimits(),
-        selectedMonthFlow,
-        currencyFlow,
-        darkThemeFlow
-    ) { allEntries, allLimits, selectedMonth, currency, darkTheme ->
+        combine(selectedMonthFlow, cycleDayFlow) { month, day -> month to day },
+        combine(currencyFlow, darkThemeFlow, hideSummaryFlow) { currency, dark, hide -> DisplayPrefs(currency, dark, hide) }
+    ) { allEntries, allLimits, period, display ->
+        val (selectedMonth, cycleDay) = period
+        val (currency, darkTheme, hideSummary) = display
         val transactions = allEntries.filter { it.currency == currency.code }
         val limits = allLimits.filter { it.currency == currency.code }
         val zone = ZoneId.systemDefault()
@@ -113,7 +123,7 @@ class BudgetViewModel(
         val allExpense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
 
         val monthTx = transactions.filter { tx ->
-            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate()) == selectedMonth
+            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate(), cycleDay) == selectedMonth
         }
 
         val monthIncome = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
@@ -158,9 +168,9 @@ class BudgetViewModel(
         val dailySafe = if (totalLimit > 0) {
             val today = LocalDate.now(zone)
             val daysLeft = when {
-                selectedMonth == cycleMonth(today) ->
-                    ChronoUnit.DAYS.between(today, selectedMonth.plusMonths(1).atDay(25)).toInt().coerceAtLeast(1)
-                selectedMonth.isAfter(cycleMonth(today)) -> selectedMonth.lengthOfMonth()
+                selectedMonth == cycleMonth(today, cycleDay) ->
+                    ChronoUnit.DAYS.between(today, cycleStart(selectedMonth.plusMonths(1), cycleDay)).toInt().coerceAtLeast(1)
+                selectedMonth.isAfter(cycleMonth(today, cycleDay)) -> ChronoUnit.DAYS.between(cycleStart(selectedMonth, cycleDay), cycleStart(selectedMonth.plusMonths(1), cycleDay)).toInt()
                 else -> 1
             }
             ((totalLimit - totalBudgetedSpent).coerceAtLeast(0L)) / daysLeft
@@ -170,7 +180,7 @@ class BudgetViewModel(
 
         val monthLabelFmt = DateTimeFormatter.ofPattern("MMM")
         val groupedByMonth = transactions.groupBy { tx ->
-            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate())
+            cycleMonth(Instant.ofEpochMilli(tx.timestamp).atZone(zone).toLocalDate(), cycleDay)
         }
         val trend = (5 downTo 0).map { offset ->
             val ym = selectedMonth.minusMonths(offset.toLong())
@@ -199,16 +209,32 @@ class BudgetViewModel(
             spendingSlices = spendingSlices,
             sixMonthTrend = trend,
             currency = currency,
-            darkTheme = darkTheme
+            darkTheme = darkTheme,
+            cycleDay = cycleDay,
+            hideSummary = hideSummary
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = BudgetUiState(
             currency = prefs.getCurrency(),
-            darkTheme = prefs.isDarkTheme()
+            darkTheme = prefs.isDarkTheme(),
+            selectedMonth = cycleMonth(LocalDate.now(), prefs.getCycleDay()),
+            cycleDay = prefs.getCycleDay(),
+            hideSummary = prefs.hideSummary()
         )
     )
+
+    fun setCycleDay(day: Int) {
+        val safe = day.coerceIn(1,31)
+        prefs.setCycleDay(safe)
+        selectedMonthFlow.value = cycleMonth(LocalDate.now(), safe)
+        cycleDayFlow.value = safe
+    }
+    fun setHideSummary(hide: Boolean) {
+        prefs.setHideSummary(hide)
+        hideSummaryFlow.value = hide
+    }
 
     fun previousMonth() {
         selectedMonthFlow.value = selectedMonthFlow.value.minusMonths(1)
@@ -302,12 +328,18 @@ class BudgetViewModel(
         return fresh.size
     }
 
-    fun buildCsvExport(): String {
+    suspend fun buildBackup(): String = FolioBackup.encode(
+        dao.observeTransactions().first(), dao.observeLimits().first(), dao.observeAccounts().first(),
+        dao.observeTransfers().first(), dao.observeCustomCategories().first(), prefs.getCurrency().code,
+        prefs.getUsdIqdRate(), prefs.getCycleDay(), prefs.isDarkTheme(), prefs.hideSummary()
+    )
+
+    suspend fun buildCsvExport(): String {
         val zone = ZoneId.systemDefault()
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
         return buildString {
             appendLine("Date,Type,Category,Title,Amount,Currency,Account")
-            uiState.value.allTransactions.forEach { tx ->
+            dao.observeTransactions().first().forEach { tx ->
                 val amount = java.math.BigDecimal.valueOf(tx.amountCents, 2).toPlainString()
                 appendLine(listOf(Instant.ofEpochMilli(tx.timestamp).atZone(zone).format(fmt), tx.type.name, tx.category, tx.title, amount, tx.currency, tx.account).joinToString(",") { csvQuote(it) })
             }

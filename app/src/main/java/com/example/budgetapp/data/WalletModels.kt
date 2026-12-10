@@ -1,10 +1,11 @@
 package com.example.budgetapp.data
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
 
 @Entity(tableName = "wallet_accounts", primaryKeys = ["name", "currency"])
-data class WalletAccount(val name: String, val currency: String, val openingCents: Long = 0L)
+data class WalletAccount(val name: String, val currency: String, val openingCents: Long = 0L, @ColumnInfo(defaultValue = "0") val excluded: Boolean = false)
 
 @Entity(tableName = "wallet_transfers")
 data class WalletTransfer(

@@ -13,6 +13,8 @@ data class WalletState(
     val usdIqdRate: String = "",
     val transactions: List<TransactionEntity> = emptyList()
 ) {
+    fun totalFor(code: String, includeExcluded: Boolean = false): Long =
+        accounts.filter { it.account.currency == code && (includeExcluded || !it.account.excluded) }.sumOf { it.balanceCents }
     fun categoriesFor(type: TransactionType): List<CategoryMeta> =
         (CategoryCatalog.forType(type) + categories.filter { it.type == type.name }.map { CategoryCatalog.metaFor(it.name) })
             .distinctBy { it.name.lowercase() }

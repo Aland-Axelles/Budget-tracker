@@ -84,7 +84,7 @@ interface BudgetDao {
 
 @Database(
     entities = [TransactionEntity::class, BudgetLimitEntity::class, WalletAccount::class, WalletTransfer::class, WalletCategory::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BudgetDatabase : RoomDatabase() {
@@ -115,12 +115,17 @@ abstract class BudgetDatabase : RoomDatabase() {
                         connection.execSQL("CREATE TABLE IF NOT EXISTS wallet_categories (name TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY(name, type))")
                     }
                 }
+                val accountMigration = object : Migration(3, 4) {
+                    override suspend fun migrate(connection: SQLiteConnection) {
+                        connection.execSQL("ALTER TABLE wallet_accounts ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
+                    }
+                }
                 Room.databaseBuilder<BudgetDatabase>(
                     context = context.applicationContext,
                     name = "budget_app.db"
                 )
                     .setDriver(AndroidSQLiteDriver())
-                    .addMigrations(migration, walletMigration)
+                    .addMigrations(migration, walletMigration, accountMigration)
                     .build()
                     .also { INSTANCE = it }
             }

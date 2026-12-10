@@ -48,6 +48,11 @@ class UserPrefs(context: Context) {
     fun getUsdIqdRate(): String = prefs.getString("usd_iqd_rate", "") ?: ""
     fun setUsdIqdRate(rate: String) { prefs.edit().putString("usd_iqd_rate", rate).apply() }
 
+    fun getCycleDay(): Int = prefs.getInt("cycle_day", 25).coerceIn(1,31)
+    fun setCycleDay(day: Int) { prefs.edit().putInt("cycle_day", day.coerceIn(1,31)).apply() }
+    fun hideSummary(): Boolean = prefs.getBoolean("hide_summary", false)
+    fun setHideSummary(hide: Boolean) { prefs.edit().putBoolean("hide_summary", hide).apply() }
+
     fun isDarkTheme(): Boolean = prefs.getBoolean("dark_theme", true)
 
     fun setDarkTheme(enabled: Boolean) {

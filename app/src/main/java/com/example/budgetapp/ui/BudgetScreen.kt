@@ -18,6 +18,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
@@ -171,18 +173,30 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         }
     }
 
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val backup = viewModel.buildBackup()
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri) ?: error("Cannot open backup destination")
+                    output.use { it.write(backup.toByteArray(Charsets.UTF_8)) }
+                }
+                snackbarHostState.showSnackbar("Full JSON backup saved")
+            } catch (e: Exception) { snackbarHostState.showSnackbar(e.message ?: "Backup failed") }
+        }
+    }
     val csvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        if (uri != null) {
+        if (uri != null) scope.launch {
             try {
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(viewModel.buildCsvExport().toByteArray())
+                val csv = viewModel.buildCsvExport()
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri) ?: error("Cannot open CSV destination")
+                    output.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
                 }
-                scope.launch { snackbarHostState.showSnackbar("Exported CSV successfully") }
-            } catch (e: Exception) {
-                scope.launch { snackbarHostState.showSnackbar("Export failed: ${e.message}") }
-            }
+                snackbarHostState.showSnackbar("Exported all currencies")
+            } catch (e: Exception) { snackbarHostState.showSnackbar("Export failed: ${e.message}") }
         }
     }
 
@@ -292,7 +306,8 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 onSeeAllClick = { selectedTab = 2 },
                 wallet = wallet,
                 onWallets = { selectedTab = 5 },
-                onPlan = { selectedTab = 1 }
+                onPlan = { selectedTab = 1 },
+                onTogglePrivacy = { viewModel.setHideSummary(!state.hideSummary) }
             )
             1 -> BudgetsTab(
                 state = state,
@@ -302,7 +317,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 onEditLimit = { cat -> editingLimitCategory = cat },
                 customCategories = wallet.categoriesFor(TransactionType.EXPENSE)
             )
-            5 -> WalletScreen(wallet, viewModel, Modifier.padding(padding), { selectedTab = 0 }, { tx -> editingTransaction = tx; showEditorSheet = true })
+            5 -> WalletScreen(wallet, viewModel, Modifier.padding(padding), { selectedTab = 0 }, { tx -> editingTransaction = tx; showEditorSheet = true }, state.hideSummary)
             3 -> InsightsTab(state, Modifier.padding(padding), viewModel::previousMonth, viewModel::nextMonth)
             2, 4 -> ActivityAndSettingsTab(
                 state = state,
@@ -313,6 +328,9 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                 },
                 onDeleteTransaction = ::handleDelete,
                 settingsOnly = selectedTab == 4,
+                onCycleDay = viewModel::setCycleDay,
+                onPrivacy = viewModel::setHideSummary,
+                onBackup = { backupLauncher.launch("Folio-backup-" + LocalDate.now() + ".json") },
                 onImportCsv = { importLauncher.launch(arrayOf("text/*", "application/csv", "application/octet-stream")) },
                 onCurrencyChange = viewModel::setCurrency,
                 onToggleTheme = viewModel::setDarkTheme,
@@ -375,9 +393,10 @@ private fun MonthSwitcherBar(
     selectedMonth: YearMonth,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    cycleDay: Int = 25,
     trailingAction: @Composable (() -> Unit)? = null
 ) {
-    val label = selectedMonth.atDay(25).format(DateTimeFormatter.ofPattern("MMM d")) + " – " + selectedMonth.plusMonths(1).atDay(24).format(DateTimeFormatter.ofPattern("MMM d, yy"))
+    val label = cycleStart(selectedMonth, cycleDay).format(DateTimeFormatter.ofPattern("MMM d")) + " – " + cycleStart(selectedMonth.plusMonths(1), cycleDay).minusDays(1).format(DateTimeFormatter.ofPattern("MMM d, yy"))
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -414,7 +433,8 @@ private fun OverviewTab(
     onSeeAllClick: () -> Unit,
     wallet: WalletState,
     onWallets: () -> Unit,
-    onPlan: () -> Unit
+    onPlan: () -> Unit,
+    onTogglePrivacy: () -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val grouped = remember(state.monthTransactions) {
@@ -433,6 +453,7 @@ private fun OverviewTab(
         item {
             MonthSwitcherBar(
                 selectedMonth = state.selectedMonth,
+                cycleDay = state.cycleDay,
                 onPrev = onPrevMonth,
                 onNext = onNextMonth,
                 trailingAction = {
@@ -451,20 +472,23 @@ private fun OverviewTab(
                 monthBalance = state.monthBalanceCents,
                 monthIncome = state.monthIncomeCents,
                 monthExpense = state.monthExpenseCents,
-                allTimeBalance = state.allTimeBalanceCents,
+                allTimeBalance = wallet.totalFor(state.currency.code),
                 savingsRate = state.savingsRatePercent,
-                currency = state.currency
+                currency = state.currency,
+                hideSummary = state.hideSummary,
+                onTogglePrivacy = onTogglePrivacy
             )
         }
 
         item {
             SectionCard(title = "Wallet balances") {
                 val accounts = wallet.accounts.filter { it.account.currency == state.currency.code }
-                Text(state.currency.format(accounts.sumOf { it.balanceCents }), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                accounts.take(3).forEach { entry ->
+                Text(if (state.hideSummary) "••••" else state.currency.format(wallet.totalFor(state.currency.code)), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("Available · excludes marked wallets", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                accounts.filterNot { it.account.excluded }.take(3).forEach { entry ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(entry.account.name.ifBlank { "Unassigned" })
-                        Text(state.currency.format(entry.balanceCents))
+                        Text(if (state.hideSummary) "••••" else state.currency.format(entry.balanceCents))
                     }
                 }
                 TextButton(onClick = onWallets) { Text("Manage wallets / transfers →") }
@@ -545,25 +569,25 @@ private fun FolioNavItem(label: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 @Composable
-private fun HeroBalanceCard(monthBalance: Long, monthIncome: Long, monthExpense: Long, allTimeBalance: Long, savingsRate: Int, currency: AppCurrency) {
+private fun HeroBalanceCard(monthBalance: Long, monthIncome: Long, monthExpense: Long, allTimeBalance: Long, savingsRate: Int, currency: AppCurrency, hideSummary: Boolean, onTogglePrivacy: () -> Unit) {
     val ratio = if (monthIncome > 0L) (monthExpense.toDouble() / monthIncome).toFloat().coerceIn(0f, 1f) else 0f
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Citron).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("CYCLE NET", color = Ink.copy(alpha = .75f), style = MaterialTheme.typography.labelMedium, letterSpacing = 1.6.sp)
-            Surface(shape = CircleShape, color = Ink.copy(alpha = .08f), contentColor = Ink) { Text(currency.code, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
+            IconButton(onClick = onTogglePrivacy) { Icon(if (hideSummary) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (hideSummary) "Show balance" else "Hide balance", tint = Ink) }
         }
-        Text(currency.format(monthBalance), color = Ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = if (currency.format(monthBalance).length > 13) 34.sp else if (currency.format(monthBalance).length > 10) 42.sp else 52.sp), maxLines = 1)
-        Text("All-time recorded net  " + currency.format(allTimeBalance), color = Ink.copy(alpha = .78f), style = MaterialTheme.typography.bodySmall)
+        Text(if (hideSummary) "••••" else currency.format(monthBalance), color = Ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = if (currency.format(monthBalance).length > 13) 34.sp else if (currency.format(monthBalance).length > 10) 42.sp else 52.sp), maxLines = 1)
+        Text("Available wallets  " + if (hideSummary) "••••" else currency.format(allTimeBalance), color = Ink.copy(alpha = .78f), style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(2.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Income used", color = Ink, style = MaterialTheme.typography.labelMedium)
-            Text(if (monthIncome > 0L) String.format(Locale.US, "%.0f%%", monthExpense.toDouble() / monthIncome * 100) else "No income recorded", color = Ink, style = MaterialTheme.typography.labelMedium)
+            Text(if (hideSummary) "••••" else if (monthIncome > 0L) String.format(Locale.US, "%.0f%%", monthExpense.toDouble() / monthIncome * 100) else "No income recorded", color = Ink, style = MaterialTheme.typography.labelMedium)
         }
-        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), color = Ink, trackColor = Ink.copy(alpha = .13f))
+        LinearProgressIndicator(progress = { if (hideSummary) 0f else ratio }, modifier = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), color = Ink, trackColor = Ink.copy(alpha = .13f))
         HorizontalDivider(color = Ink.copy(alpha = .15f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FolioMetric("Inflow", currency.format(monthIncome), Icons.Rounded.ArrowDownward, Modifier.weight(1f))
-            FolioMetric("Outflow", currency.format(monthExpense), Icons.Rounded.ArrowUpward, Modifier.weight(1f))
+            FolioMetric("Inflow", if (hideSummary) "••••" else currency.format(monthIncome), Icons.Rounded.ArrowDownward, Modifier.weight(1f))
+            FolioMetric("Outflow", if (hideSummary) "••••" else currency.format(monthExpense), Icons.Rounded.ArrowUpward, Modifier.weight(1f))
         }
     }
 }
@@ -597,6 +621,7 @@ private fun BudgetsTab(
         item {
             MonthSwitcherBar(
                 selectedMonth = state.selectedMonth,
+                cycleDay = state.cycleDay,
                 onPrev = onPrevMonth,
                 onNext = onNextMonth
             )
@@ -765,6 +790,9 @@ private fun ActivityAndSettingsTab(
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
     settingsOnly: Boolean,
+    onCycleDay: (Int) -> Unit,
+    onPrivacy: (Boolean) -> Unit,
+    onBackup: () -> Unit,
     onImportCsv: () -> Unit,
     onCurrencyChange: (AppCurrency) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
@@ -772,14 +800,21 @@ private fun ActivityAndSettingsTab(
 ) {
     var query by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf<TransactionType?>(null) }
+    var accountFilter by remember { mutableStateOf<String?>(null) }
+    var categoryFilter by remember { mutableStateOf<String?>(null) }
+    var cycleOnly by remember { mutableStateOf(false) }
+    var cycleDialog by remember { mutableStateOf(false) }
+    val source = if (cycleOnly) state.monthTransactions else state.allTransactions
+    val accountOptions = state.allTransactions.map { it.account }.distinct().sorted()
+    val categoryOptions = state.allTransactions.map { it.category }.distinct().sorted()
 
-    val filtered = remember(state.allTransactions, query, typeFilter) {
-        state.allTransactions.filter { tx ->
+    val filtered = remember(source, query, typeFilter, accountFilter, categoryFilter) {
+        source.filter { tx ->
             val matchesType = typeFilter == null || tx.type == typeFilter
             val matchesQuery = query.isBlank() ||
                 tx.title.contains(query, ignoreCase = true) ||
                 tx.category.contains(query, ignoreCase = true) || tx.account.contains(query, ignoreCase = true)
-            matchesType && matchesQuery
+            matchesType && matchesQuery && (accountFilter == null || tx.account == accountFilter) && (categoryFilter == null || tx.category == categoryFilter)
         }
     }
 
@@ -808,6 +843,14 @@ private fun ActivityAndSettingsTab(
                     Text("Dark Mode", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Switch(checked = state.darkTheme, onCheckedChange = onToggleTheme)
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hide dashboard balances")
+                        Text("Does not hide individual transactions", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = state.hideSummary, onCheckedChange = onPrivacy)
+                }
+                OutlinedButton(onClick = { cycleDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("Budget cycle starts on day ${state.cycleDay}") }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = "Currency",
@@ -837,9 +880,11 @@ private fun ActivityAndSettingsTab(
                 ) {
                     Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Export ${state.currency.code} transactions (CSV)")
+                    Text("Export all transactions (CSV)")
                 }
                 OutlinedButton(onClick = onImportCsv, modifier = Modifier.fillMaxWidth()) { Text("Import transactions (CSV)") }
+                OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Export full backup (JSON)") }
+                Text("JSON includes wallets, transfers, budgets, categories and settings. Store it privately.", style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -882,6 +927,16 @@ private fun ActivityAndSettingsTab(
             }
         }
 
+        if (!settingsOnly) item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActivityFilter("Account", accountOptions, accountFilter, { accountFilter = it }, Modifier.weight(1f))
+                ActivityFilter("Category", categoryOptions, categoryFilter, { categoryFilter = it }, Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = cycleOnly, onClick = { cycleOnly = !cycleOnly }, label = { Text("Selected cycle") })
+                Text("${filtered.size} entries", style = MaterialTheme.typography.labelMedium)
+            }
+        }
         if (!settingsOnly && filtered.isEmpty()) {
             item {
                 EmptyStateCard(
@@ -901,6 +956,17 @@ private fun ActivityAndSettingsTab(
             }
         }
     }
+    if (cycleDialog) {
+        var day by remember { mutableStateOf(state.cycleDay.toString()) }
+        val parsed = day.toIntOrNull()
+        AlertDialog(onDismissRequest = { cycleDialog = false }, title = { Text("Budget cycle") }, text = {
+            Column {
+                OutlinedTextField(day, { day = it }, label = { Text("Start day (1–31)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                Text("Short months use their last day. Day 1 uses calendar months.", style = MaterialTheme.typography.bodySmall)
+            }
+        }, confirmButton = { TextButton(enabled = parsed != null && parsed in 1..31, onClick = { parsed?.let(onCycleDay); cycleDialog = false }) { Text("Save") } }, dismissButton = { TextButton(onClick = { cycleDialog = false }) { Text("Cancel") } })
+    }
+
 }
 
 @Composable
@@ -1242,7 +1308,7 @@ private fun formatDateHeader(date: LocalDate): String {
 @Composable
 private fun InsightsTab(state: BudgetUiState, modifier: Modifier, previous: () -> Unit, next: () -> Unit) {
     LazyColumn(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { MonthSwitcherBar(state.selectedMonth, previous, next) }
+        item { MonthSwitcherBar(state.selectedMonth, previous, next, state.cycleDay) }
         item {
             SectionCard(title = "Monthly cash flow") {
                 Text("Income: " + state.currency.format(state.monthIncomeCents))
@@ -1263,5 +1329,17 @@ private fun InsightsTab(state: BudgetUiState, modifier: Modifier, previous: () -
                 }
             }
         } else item { EmptyStateCard("No spending yet", "Record expenses to see your spending breakdown.") }
+    }
+}
+
+@Composable
+private fun ActivityFilter(label: String, options: List<String>, value: String?, onChange: (String?) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(value?.ifBlank { "Unassigned" } ?: "All $label", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("All") }, onClick = { onChange(null); open = false })
+            options.forEach { option -> androidx.compose.material3.DropdownMenuItem(text = { Text(option.ifBlank { "Unassigned" }) }, onClick = { onChange(option); open = false }) }
+        }
     }
 }
