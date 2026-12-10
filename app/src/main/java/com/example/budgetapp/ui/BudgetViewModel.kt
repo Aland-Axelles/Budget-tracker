@@ -9,6 +9,9 @@ import com.example.budgetapp.data.BudgetLimitEntity
 import com.example.budgetapp.data.TransactionEntity
 import com.example.budgetapp.data.TransactionType
 import com.example.budgetapp.data.UserPrefs
+import com.example.budgetapp.data.WalletAccount
+import com.example.budgetapp.data.WalletTransfer
+import com.example.budgetapp.data.WalletCategory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +78,25 @@ class BudgetViewModel(
     private val selectedMonthFlow = MutableStateFlow(cycleMonth(LocalDate.now()))
     private val currencyFlow = MutableStateFlow(prefs.getCurrency())
     private val darkThemeFlow = MutableStateFlow(prefs.isDarkTheme())
+
+    private val rateFlow = MutableStateFlow(prefs.getUsdIqdRate())
+    val walletState: StateFlow<WalletState> = combine(
+        dao.observeTransactions(), dao.observeAccounts(), dao.observeTransfers(), dao.observeCustomCategories(), rateFlow
+    ) { transactions, accounts, transfers, categories, rate ->
+        buildWalletState(transactions, accounts, transfers, categories, rate)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), WalletState())
+
+    fun saveWalletAccount(account: WalletAccount) { viewModelScope.launch { dao.upsertAccount(account) } }
+    fun saveWalletTransfer(transfer: WalletTransfer) { viewModelScope.launch { dao.upsertTransfer(transfer) } }
+    fun deleteWalletTransfer(transfer: WalletTransfer) { viewModelScope.launch { dao.deleteTransfer(transfer) } }
+    fun addWalletCategory(name: String, type: TransactionType) {
+        val clean = name.trim()
+        if (clean.isNotBlank()) viewModelScope.launch { dao.upsertCategory(WalletCategory(clean, type.name)) }
+    }
+    fun saveUsdIqdRate(rate: String) {
+        prefs.setUsdIqdRate(rate)
+        rateFlow.value = rate
+    }
 
     val uiState: StateFlow<BudgetUiState> = combine(
         dao.observeTransactions(),

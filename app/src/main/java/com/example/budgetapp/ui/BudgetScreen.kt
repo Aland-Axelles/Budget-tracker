@@ -139,6 +139,7 @@ import java.util.Locale
 @Composable
 fun BudgetAppRoot(viewModel: BudgetViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val wallet by viewModel.walletState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -204,6 +205,9 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
         TransactionEditorSheet(
             existing = editingTransaction,
             currency = state.currency,
+            wallet = wallet,
+            onNewCategory = viewModel::addWalletCategory,
+            onWallets = { showEditorSheet = false; editingTransaction = null; selectedTab = 5 },
             onDismiss = {
                 showEditorSheet = false
                 editingTransaction = null
@@ -267,7 +271,7 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                     Surface(onClick = { editingTransaction = null; showEditorSheet = true }, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(21.dp), modifier = Modifier.size(60.dp)) {
                         Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add expense", modifier = Modifier.size(32.dp)) }
                     }
-                    FolioNavItem("Plan", Icons.Rounded.AccountBalanceWallet, selectedTab == 1, { selectedTab = 1 }, Modifier.weight(1f))
+                    FolioNavItem("Wallets", Icons.Rounded.AccountBalanceWallet, selectedTab == 5, { selectedTab = 5 }, Modifier.weight(1f))
                     FolioNavItem("Insights", Icons.Rounded.BarChart, selectedTab == 3, { selectedTab = 3 }, Modifier.weight(1f))
                 }
             }
@@ -285,15 +289,20 @@ fun BudgetAppRoot(viewModel: BudgetViewModel) {
                     showEditorSheet = true
                 },
                 onDeleteTransaction = ::handleDelete,
-                onSeeAllClick = { selectedTab = 2 }
+                onSeeAllClick = { selectedTab = 2 },
+                wallet = wallet,
+                onWallets = { selectedTab = 5 },
+                onPlan = { selectedTab = 1 }
             )
             1 -> BudgetsTab(
                 state = state,
                 modifier = Modifier.padding(padding),
                 onPrevMonth = viewModel::previousMonth,
                 onNextMonth = viewModel::nextMonth,
-                onEditLimit = { cat -> editingLimitCategory = cat }
+                onEditLimit = { cat -> editingLimitCategory = cat },
+                customCategories = wallet.categoriesFor(TransactionType.EXPENSE)
             )
+            5 -> WalletScreen(wallet, viewModel, Modifier.padding(padding), { selectedTab = 0 }, { tx -> editingTransaction = tx; showEditorSheet = true })
             3 -> InsightsTab(state, Modifier.padding(padding), viewModel::previousMonth, viewModel::nextMonth)
             2, 4 -> ActivityAndSettingsTab(
                 state = state,
@@ -402,7 +411,10 @@ private fun OverviewTab(
     onToggleTheme: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
-    onSeeAllClick: () -> Unit
+    onSeeAllClick: () -> Unit,
+    wallet: WalletState,
+    onWallets: () -> Unit,
+    onPlan: () -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val grouped = remember(state.monthTransactions) {
@@ -446,7 +458,21 @@ private fun OverviewTab(
         }
 
         item {
+            SectionCard(title = "Wallet balances") {
+                val accounts = wallet.accounts.filter { it.account.currency == state.currency.code }
+                Text(state.currency.format(accounts.sumOf { it.balanceCents }), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                accounts.take(3).forEach { entry ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(entry.account.name.ifBlank { "Unassigned" })
+                        Text(state.currency.format(entry.balanceCents))
+                    }
+                }
+                TextButton(onClick = onWallets) { Text("Manage wallets / transfers →") }
+            }
+        }
+        item {
             SectionCard(title = "Your spending plan") {
+                TextButton(onClick = onPlan) { Text("Manage budgets →") }
                 if (state.totalBudgetLimitCents == 0L) {
                     Text("Set category limits in Budgets to plan your spending.")
                 } else {
@@ -558,7 +584,8 @@ private fun BudgetsTab(
     modifier: Modifier = Modifier,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
-    onEditLimit: (String) -> Unit
+    onEditLimit: (String) -> Unit,
+    customCategories: List<CategoryMeta>
 ) {
     LazyColumn(
         modifier = modifier
@@ -643,7 +670,7 @@ private fun BudgetsTab(
         }
 
         val progressMap = state.categoryProgress.associateBy { it.category }
-        items(CategoryCatalog.expenseCategories, key = { it.name }) { meta ->
+        items(customCategories, key = { it.name }) { meta ->
             val item = progressMap[meta.name] ?: CategoryProgress(meta.name, 0L, 0L)
             CategoryBudgetCard(
                 meta = meta,
@@ -751,7 +778,7 @@ private fun ActivityAndSettingsTab(
             val matchesType = typeFilter == null || tx.type == typeFilter
             val matchesQuery = query.isBlank() ||
                 tx.title.contains(query, ignoreCase = true) ||
-                tx.category.contains(query, ignoreCase = true)
+                tx.category.contains(query, ignoreCase = true) || tx.account.contains(query, ignoreCase = true)
             matchesType && matchesQuery
         }
     }
@@ -950,6 +977,9 @@ private fun TransactionItemCard(
 private fun TransactionEditorSheet(
     existing: TransactionEntity?,
     currency: AppCurrency,
+    wallet: WalletState,
+    onNewCategory: (String, TransactionType) -> Unit,
+    onWallets: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (String, Double, String, TransactionType, Long, AppCurrency, String) -> Unit,
     onDelete: (() -> Unit)?
@@ -967,7 +997,8 @@ private fun TransactionEditorSheet(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    val categories = CategoryCatalog.forType(type)
+    var creatingCategory by remember { mutableStateOf(false) }
+    val categories = wallet.categoriesFor(type)
     val selected = categories.firstOrNull { it.name == category }
     val parsed = amount.toDoubleOrNull() ?: 0.0
     val valid = !saving && parsed.isFinite() && parsed > 0 && parsed < 1000000000000.0 && (curr.decimals != 0 || parsed % 1 == 0.0) && category.isNotBlank()
@@ -986,6 +1017,7 @@ private fun TransactionEditorSheet(
                     Text(if (existing == null) "New entry" else "Edit entry", style = MaterialTheme.typography.titleLarge)
                     Text("Every little bit counts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (existing == null) TextButton(onClick = onWallets) { Text("Transfer") }
                 if (onDelete != null) IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, "Delete entry", tint = MaterialTheme.colorScheme.error) }
             }
         },
@@ -1035,7 +1067,7 @@ private fun TransactionEditorSheet(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         (listOf(AppCurrency.USD, AppCurrency.IQD) + curr).distinct().forEach { option ->
-                            FilterChip(selected = curr == option, onClick = { entryCurrency = option.code; if (option.decimals == 0 && amount.contains(".")) amount = "" }, label = { Text(option.code) })
+                            FilterChip(selected = curr == option, onClick = { if (entryCurrency != option.code) { entryCurrency = option.code; account = ""; amount = "" } }, label = { Text(option.code) })
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1049,7 +1081,7 @@ private fun TransactionEditorSheet(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Category", style = MaterialTheme.typography.titleMedium)
-                if (selected != null) Text(selected.name, color = accent, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = { creatingCategory = true }) { Text("+ Category") }
             }
             categories.chunked(4).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1075,11 +1107,9 @@ private fun TransactionEditorSheet(
                         Text("Paid with", style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Less" else "More details") }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Cash", "Qi Card", "Bank").forEach { name ->
-                            FilterChip(selected = account == name, onClick = { account = if (account == name) "" else name }, label = { Text(name) })
-                        }
-                    }
+                    val choices = (wallet.accounts.map { it.account } + com.example.budgetapp.data.WalletAccount("", curr.code)).filter { it.currency == curr.code }.distinctBy { it.name }
+                    AccountSelector(if (type == TransactionType.INCOME) "Deposit to" else "Pay from", choices, choices.firstOrNull { it.name == account }) { account = it.name }
+                    if (choices.none { it.name.isNotBlank() }) Text("Create a wallet from the Wallets tab, or leave this entry unassigned.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         android.app.DatePickerDialog(context, { _, y, m, d -> timestamp = LocalDate.of(y,m+1,d).atTime(12,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }, date.year,date.monthValue-1,date.dayOfMonth).show()
                     }) {
@@ -1088,12 +1118,13 @@ private fun TransactionEditorSheet(
                         Text(if (date == LocalDate.now()) "Today" else date.format(DateTimeFormatter.ofPattern("MMM d, yyyy")))
                     }
                     if (expanded || note.isNotBlank()) OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (expanded || (account.isNotBlank() && account !in listOf("Cash", "Qi Card", "Bank"))) OutlinedTextField(value = account, onValueChange = { account = it }, label = { Text("Custom account") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
     }
+    if (creatingCategory) NewCategoryDialog(wallet, type, { creatingCategory = false }, { name, kind -> onNewCategory(name, kind); category = name; creatingCategory = false })
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete this entry?") }, text = { Text("You can undo the deletion immediately afterward.") }, confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete?.invoke() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
 }
 

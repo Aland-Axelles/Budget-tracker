@@ -42,6 +42,21 @@ data class BudgetLimitEntity(
 
 @Dao
 interface BudgetDao {
+    @Query("SELECT * FROM wallet_accounts ORDER BY name")
+    fun observeAccounts(): Flow<List<WalletAccount>>
+    @Query("SELECT * FROM wallet_transfers ORDER BY timestamp DESC")
+    fun observeTransfers(): Flow<List<WalletTransfer>>
+    @Query("SELECT * FROM wallet_categories ORDER BY name")
+    fun observeCustomCategories(): Flow<List<WalletCategory>>
+    @Upsert
+    suspend fun upsertAccount(account: WalletAccount)
+    @Upsert
+    suspend fun upsertTransfer(transfer: WalletTransfer)
+    @Delete
+    suspend fun deleteTransfer(transfer: WalletTransfer)
+    @Upsert
+    suspend fun upsertCategory(category: WalletCategory)
+
     @Query("SELECT * FROM transactions ORDER BY timestamp DESC")
     fun observeTransactions(): Flow<List<TransactionEntity>>
 
@@ -68,8 +83,8 @@ interface BudgetDao {
 }
 
 @Database(
-    entities = [TransactionEntity::class, BudgetLimitEntity::class],
-    version = 2,
+    entities = [TransactionEntity::class, BudgetLimitEntity::class, WalletAccount::class, WalletTransfer::class, WalletCategory::class],
+    version = 3,
     exportSchema = false
 )
 abstract class BudgetDatabase : RoomDatabase() {
@@ -93,12 +108,19 @@ abstract class BudgetDatabase : RoomDatabase() {
                         connection.execSQL("ALTER TABLE budget_limits_new RENAME TO budget_limits")
                     }
                 }
+                val walletMigration = object : Migration(2, 3) {
+                    override suspend fun migrate(connection: SQLiteConnection) {
+                        connection.execSQL("CREATE TABLE IF NOT EXISTS wallet_accounts (name TEXT NOT NULL, currency TEXT NOT NULL, openingCents INTEGER NOT NULL, PRIMARY KEY(name, currency))")
+                        connection.execSQL("CREATE TABLE IF NOT EXISTS wallet_transfers (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fromName TEXT NOT NULL, fromCurrency TEXT NOT NULL, toName TEXT NOT NULL, toCurrency TEXT NOT NULL, sentCents INTEGER NOT NULL, receivedCents INTEGER NOT NULL, timestamp INTEGER NOT NULL, note TEXT NOT NULL)")
+                        connection.execSQL("CREATE TABLE IF NOT EXISTS wallet_categories (name TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY(name, type))")
+                    }
+                }
                 Room.databaseBuilder<BudgetDatabase>(
                     context = context.applicationContext,
                     name = "budget_app.db"
                 )
                     .setDriver(AndroidSQLiteDriver())
-                    .addMigrations(migration)
+                    .addMigrations(migration, walletMigration)
                     .build()
                     .also { INSTANCE = it }
             }

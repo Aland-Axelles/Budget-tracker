@@ -45,6 +45,9 @@ class UserPrefs(context: Context) {
         prefs.edit().putString("currency", currency.code).apply()
     }
 
+    fun getUsdIqdRate(): String = prefs.getString("usd_iqd_rate", "") ?: ""
+    fun setUsdIqdRate(rate: String) { prefs.edit().putString("usd_iqd_rate", rate).apply() }
+
     fun isDarkTheme(): Boolean = prefs.getBoolean("dark_theme", true)
 
     fun setDarkTheme(enabled: Boolean) {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.budgetapp"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "3.1-folio"
+        versionCode = 5
+        versionName = "4.0-wallets"
     }
 
     buildTypes {
